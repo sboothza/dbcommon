@@ -1,6 +1,6 @@
 from typing import Any
 
-from .managed_cursor import ManagedCursor
+from sb_db_common.managed_cursor import ManagedCursor
 
 
 class ConnectionBase(object):
@@ -13,6 +13,13 @@ class ConnectionBase(object):
 
     def db_type(self):
         return self.provider_name
+
+    def normalize_query(self, query: str) -> str:
+        """
+        convert all queries from parameter name = :name to specific format
+        and exists queries to specific format - exists queries should be select exists(<tablename>) -> expecting 1 or 0
+        """
+        return query
 
     def __enter__(self):
         return self
@@ -30,15 +37,15 @@ class ConnectionBase(object):
         self.cursor.execute("ROLLBACK;")
 
     def execute(self, query: str, params: None):
-        self._execute(query, params)
+        self._execute(self.normalize_query(query), params)
 
-    def _execute(self, query: str, params: None | dict):
+    def _execute(self, query: str, params: None):
         if params is None:
             params = {}
         self.cursor.execute(query, params)
 
     def execute_lastrowid(self, query: str, params: dict):
-        return self._execute_lastrowid(query, params)
+        return self._execute_lastrowid(self.normalize_query(query), params)
 
     def _execute_lastrowid(self, query: str, params: dict):
         if params is None:
@@ -48,9 +55,9 @@ class ConnectionBase(object):
         return cursor.fetchone()[0]
 
     def fetch(self, query: str, params=None) -> ManagedCursor:
-        return self._fetch(query, params)
+        return self._fetch(self.normalize_query(query), params)
 
-    def _fetch(self, query: str, params=dict | None) -> ManagedCursor:
+    def _fetch(self, query: str, params=None) -> ManagedCursor:
         if params is None:
             params = {}
         cursor = self.connection.cursor()
@@ -62,3 +69,6 @@ class ConnectionBase(object):
 
     def close(self):
         ...
+
+    def escape_name(self, name: str) -> str:
+        return name

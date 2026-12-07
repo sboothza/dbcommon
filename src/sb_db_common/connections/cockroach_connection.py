@@ -2,18 +2,17 @@ import re
 
 import psycopg2
 
-from . import PgSqlConnection
-from . import ConnectionBase
-
+from sb_db_common import PgSqlConnection
+from sb_db_common import ConnectionBase
 
 class CockroachConnection(PgSqlConnection):
     def __init__(self, connection_string: str = ""):
-        ConnectionBase.__init__(connection_string)
-
-        self.provider_name = "cockroach"
         if connection_string == "":
+            self.provider_name = "cockroach"
             return
 
+        ConnectionBase.__init__(self, connection_string)
+        self.provider_name = "cockroach"
         match = re.match(r"cockroach://(\w+):(\w+)@(\w+)(:(\d+))?/(\w+)", self.connection_string)
         if match:
             self.user = match.group(1)
@@ -31,6 +30,3 @@ class CockroachConnection(PgSqlConnection):
         self.connection = psycopg2.connect(user=self.user, password=self.password, host=self.hostname,
                                            database=self.database, port=self.port)
         self.cursor = self.connection.cursor()
-
-    def start(self):
-        ...

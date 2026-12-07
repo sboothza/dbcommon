@@ -52,18 +52,18 @@ def find_in_list(value: str, items: list) -> int:
     return -1
 
 
-def find_first_in(value: str, items: list[str]) -> tuple[int, str]:
-    for i in range(len(items)):
-        if items[i] in value:
-            return value.find(items[i]), items[i]
-    return -1, ""
-
-
-def find_first_in_array(value: str, items: list[str]) -> tuple[int, list[str]]:
-    for i in range(len(items)):
-        if items[i][0] in value:
-            return value.find(items[i][0]), items[i][1:]
-    return -1, ""
+# def find_first_in(value: str, items: list[str]) -> tuple[int, str]:
+#     for i in range(len(items)):
+#         if items[i] in value:
+#             return value.find(items[i]), items[i]
+#     return -1, ""
+#
+#
+# def find_first_in_array(value: str, items: list[str]) -> tuple[int, list[str]]:
+#     for i in range(len(items)):
+#         if items[i][0] in value:
+#             return value.find(items[i][0]), items[i][1:]
+#     return -1, ""
 
 
 def pascal(value: str) -> str:

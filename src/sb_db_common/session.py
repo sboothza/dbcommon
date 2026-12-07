@@ -1,11 +1,17 @@
-from .connection_base import ConnectionBase
+from __future__ import annotations
+
+from . import DataException
+from .connections.connection_base import ConnectionBase
 from .managed_cursor import ManagedCursor
 
 
 class Session(object):
     connection: ConnectionBase = None
 
-    def __init__(self, connection: ConnectionBase = None):
+    def __init__(self, connection: ConnectionBase | None = None):
+        if connection is None:
+            raise DataException("Connection cannot be None")
+
         self.connection = connection
 
     def __enter__(self):
@@ -50,7 +56,7 @@ class Session(object):
         if params is None:
             params = {}
         cursor = self.connection.new_cursor()
-        cursor.execute(query, params)
+        cursor.execute(self.connection.normalize_query(query), params)
         return cursor.fetchone()
 
     def fetch(self, query: str, params=None) -> ManagedCursor:
@@ -58,14 +64,14 @@ class Session(object):
 
 
 class PersistentSession(Session):
-    _global_session: PersistentSession = None
+    _global_session: PersistentSession | None = None
 
-    def __new__(cls, connection: ConnectionBase = None):
+    def __new__(cls, connection: ConnectionBase | None = None):
         if cls._global_session is None:
             cls._global_session = super(PersistentSession, cls).__new__(cls)
         return cls._global_session
 
-    def __init__(self, connection: ConnectionBase = None):
+    def __init__(self, connection: ConnectionBase | None = None):
         #  super().__init__() # deliberately not calling this
 
         if self.connection is None:

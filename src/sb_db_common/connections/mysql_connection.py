@@ -5,14 +5,13 @@ import mysql.connector
 
 from .connection_base import ConnectionBase
 
-
 class MySqlConnection(ConnectionBase):
     def __init__(self, connection_string: str = ""):
-        super().__init__(connection_string)
-
-        self.provider_name = "mysql"
         if connection_string == "":
+            self.provider_name = "mysql"
             return
+        super().__init__(connection_string)
+        self.provider_name = "mysql"
 
         match = re.match(r"mysql://(\w+):(\w+)@(\w+)(:(\d+))?/(\w+)", self.connection_string)
         if match:
@@ -30,6 +29,26 @@ class MySqlConnection(ConnectionBase):
         self.connection = mysql.connector.connect(user=self.user, password=self.password, host=self.hostname,
                                                   database=self.database, port=self.port)
         self.cursor = self.connection.cursor()
+
+    def escape_name(self, name: str) -> str:
+        return f"`{name}`"
+
+    def start(self):
+        self.cursor.execute("START TRANSACTION;")
+
+    def commit(self):
+        self.connection.commit()
+
+    def rollback(self):
+        self.connection.rollback()
+
+    def normalize_query(self, query: str) -> str:
+        new_query = re.sub(r":((\w)+)", "%(\\1)s", query)
+        new_query = re.sub(r"select exists\((\w+)\);",
+                           "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '\\1';",
+                           new_query,
+                           flags=re.IGNORECASE)
+        return new_query
 
     def _execute_lastrowid(self, query: str, params: dict) -> Any:
         if params is None:

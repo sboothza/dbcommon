@@ -1,182 +1,220 @@
-# Db Common Lib  
-Mainly for myself, switching between different database providers all the time, I wanted a consistent interface.   
-Thats what this is for.  
-More consistent (Think ADO.NET) db connectivity  
+# Db Common Lib
+
+A small, consistent interface for switching between database providers (similar in spirit to ADO.NET). One session API; provider-specific quirks stay in the connection layer.
 
 ## Overview
-Links pgsql, mysql, mssql, oracle, sqlite and cockroachdb in a common interface.  
-Unit tests show usage.  
 
-This package focuses on **connections and sessions** (execute, fetch, transactions). It does **not** include an ORM, entity decorator, or repository layer; map rows and SQL yourself in your application.
+Supports **SQLite**, **MySQL**, **PostgreSQL**, **SQL Server**, **Oracle**, and **CockroachDB** behind a common `Session` / connection interface.
+
+Unit and integration tests under `tests/` show usage.
+
+## Install (local)
+
+This project is developed as a local package (`sb_db_common`). From the repo root:
+
+```bash
+pip install -e .
+```
+
+Do not rely on an older PyPI copy if you are working from this source tree.
 
 ## Exposed API
-
-Import from `sb_db_common`:
 
 ```python
 from sb_db_common import (
     SessionFactory, Session, PersistentSession,
-    ConnectionBase, MySqlConnection, PgSqlConnection, MsSqlConnection, SqliteConnection,
-    OracleConnection, CockroachConnection,
+    ConnectionBase, MySqlConnection, PgSqlConnection, MsSqlConnection,
+    SqliteConnection, OracleConnection, CockroachConnection,
     ManagedCursor,
     DataException, DatatypeException,
-    resolve_type,
 )
 ```
 
 ### Connections
 
-**`ConnectionBase`** — Abstract base for all database connections. Holds `connection_string`, `database`, and `connection`. Subclasses implement `start()`, `commit()`, `rollback()`, `execute()`, `execute_lastrowid()`, `fetch()`, `close()`, and `map_sql_value()` (for mapping DB values to Python types). Use as a base when adding a new provider.
+**`ConnectionBase`** — Base for all providers. Holds `connection_string`, `database`, `connection`, `cursor`, and `provider_name`. Implements shared `execute`, `execute_lastrowid`, `fetch`, transaction helpers, and `normalize_query` (overridden per provider).
 
-**`MySqlConnection`**, **`PgSqlConnection`**, **`MsSqlConnection`**, **`SqliteConnection`**, **`OracleConnection`**, **`CockroachConnection`** — Concrete connection classes for MySQL, PostgreSQL, SQL Server, SQLite, Oracle, and CockroachDB. Usually created via `SessionFactory.get_connection(connection_string)` rather than instantiated directly.
+**Concrete providers** — `MySqlConnection`, `PgSqlConnection`, `MsSqlConnection`, `SqliteConnection`, `OracleConnection`, `CockroachConnection`. Prefer creating them via `SessionFactory` rather than by hand.
 
 ```python
 from sb_db_common import SessionFactory
 
-conn = SessionFactory.get_connection("sqlite:///path/to/db.sqlite")
+conn = SessionFactory.get_connection("sqlite://test.db")
 conn.start()
-# ... use conn.execute(), conn.fetch(), etc. ...
+# ... conn.execute(), conn.fetch(), etc. ...
 conn.commit()
 conn.close()
 ```
 
 ### Session
 
-**`Session`** — Context-managed database session. Opens the connection on `__enter__`, commits and closes on `__exit__`. Use for short-lived, transactional work.
+**`Session`** — Context-managed session. Starts a transaction on enter; commits and closes on exit.
 
 ```python
-with SessionFactory.connect("sqlite:///test.db") as session:
+with SessionFactory.connect("sqlite://test.db") as session:
     session.execute("INSERT INTO test(name) VALUES (:name)", {"name": "alice"})
     id = session.execute_lastrowid("INSERT INTO test(name) VALUES (:name)", {"name": "bob"})
     row = session.fetch_one("SELECT * FROM test WHERE id = :id", {"id": id})
     val = session.fetch_scalar("SELECT COUNT(*) FROM test")
-# commits and closes when the block ends
 ```
 
-**`PersistentSession`** — Session that reuses a single global connection (e.g. for in-memory SQLite). Does not close the connection on exit; only commits. Use when you need one long-lived connection shared across multiple session blocks.
+Methods: `execute`, `execute_lastrowid`, `fetch_one`, `fetch_scalar`, `fetch`, `commit`, `rollback`, `start`, `close`.
+
+Named parameters use **`:name`** in application SQL. Providers that need another style rewrite them in `normalize_query` (for example to `%(name)s`). `Session.fetch_one` / `fetch` / `execute` all go through that path.
+
+**`PersistentSession`** — Reuses a single global connection (used when the connection string contains `"memory"`, e.g. `sqlite://:memory:`). Does not close the underlying connection on exit.
+
+**`SessionFactory`** — Builds sessions from connection strings. Providers self-register on import via `SessionFactory.register()`.
 
 ```python
-# First use: creates and keeps the connection
-with SessionFactory.connect("sqlite:///memory") as session:
-    session.execute("CREATE TABLE test(id INTEGER PRIMARY KEY, name TEXT)")
-# Later: reuses same connection
-with SessionFactory.connect("sqlite:///memory") as session:
-    session.execute("INSERT INTO test(name) VALUES (:name)", {"name": "bob"})
-```
-
-**`SessionFactory`** — Creates sessions from connection strings. Call `SessionFactory.register()` once (e.g. at startup) so providers self-register. Use `SessionFactory.connect(connection_string)` to get a `Session` or `PersistentSession`.
-
-```python
-SessionFactory.register()  # typically at app startup
+SessionFactory.register()  # also runs at import
 with SessionFactory.connect("pgsql://user:pass@localhost/mydb") as session:
     session.execute("SELECT 1")
 ```
 
-### Infrastructure
+### ManagedCursor
 
-**`ManagedCursor`** — Wrapper around a DB-API cursor that closes on context exit. Exposes `execute()`, `executemany()`, `fetchall()`, `fetchone()`, iteration, and properties like `description` (column names) and `rowcount`. Returned by `Connection.fetch()` / `Session.fetch()`.
+Wrapper around a DB-API cursor. Returned by `Session.fetch()` / `Connection.fetch()`.
 
-```python
-with SessionFactory.connect("sqlite:///test.db") as session:
-    with session.fetch("SELECT id, name FROM test") as cursor:
-        for row in cursor:
-            print(row)
-        # or: cursor.fetchall(), cursor.fetchone()
-```
+- `description` — list of column names (from DB-API `cursor.description`)
+- `fetchone`, `fetchall`, iteration
+- `rowcount`
+- closes on context exit when used as `with session.fetch(...) as cursor:`
 
-### Utilities (`sb_db_common.utils`)
-
-Helpers such as path/string utilities and **`resolve_type(type_name: str) -> type`**, which resolves a built-in name (e.g. `"int"`) or a fully qualified type (e.g. `"datetime.datetime"`). Import from the package root:
-
-```python
-from sb_db_common import resolve_type
-
-t = resolve_type("datetime.datetime")
-```
+Column names are available for SQLite, MySQL, PostgreSQL, SQL Server, and Oracle. Oracle typically returns unquoted identifiers in **uppercase**.
 
 ### Exceptions
 
-**`DataException`** — Base exception for data-layer errors (e.g. invalid connection string, invalid id).
+- **`DataException`** — data-layer errors (e.g. invalid connection string)
+- **`DatatypeException`** — type/conversion errors
 
-**`DatatypeException`** — Subclass of `DataException` for type/conversion errors.
+## Connection strings
+
+Format:
+
+```text
+<provider>://<username>:<password>@<host>[:port]/<database>[?options]
+```
+
+Providers: `sqlite`, `mysql`, `mssql`, `pgsql`, `oracle`, `cockroach`
+
+Examples:
+
+```text
+sqlite://:memory:
+sqlite://test.db
+mysql://user:pass@localhost/mydb
+mysql://user:pass@localhost:3307/mydb
+pgsql://user:pass@localhost/mydb
+pgsql://user:pass@localhost:5433/mydb
+mssql://sa:pass@localhost/mydb
+mssql://sa:pass@localhost:1433/mydb
+mssql://user:pass@host/mydb?trusted_connection=yes
+oracle://user:pass@localhost/FREEPDB1
+cockroach://user:pass@localhost/mydb
+```
+
+### SQL Server integrated security
+
+Opt in with `trusted_connection=yes` or `trusted_connection=true`. Default is SQL authentication. Username/password are ignored when trusted connection is enabled. This requires a Windows/AD-backed SQL Server; Linux Docker SQL Server images generally cannot use Windows auth against a host local account.
+
+## Usage notes
 
 ```python
-from sb_db_common import DataException, DatatypeException
-
-try:
-    SessionFactory.get_connection("unknown://x")
-except DataException as e:
-    print(e)
+with SessionFactory.connect("sqlite://test.db") as session:
+    id = session.execute_lastrowid(
+        "insert into test(name) values (:name);", {"name": "bob"}
+    )
+    session.execute(
+        "update test set name = :name where id = :id",
+        {"id": id, "name": "bob1"},
+    )
 ```
 
-## Usage
-Connection string format is: `<provider>://<username>:<password>@<host>/<database>`  
-The supported providers are:
-`sqlite, mysql, mssql, pgsql, oracle, cockroach`
+The session commits and closes when the `with` block ends. Call `commit` / `rollback` yourself for finer control (a new transaction is started after each).
 
-The providers self-register. Call `SessionFactory.register()` before use.
+SQL dialect still differs by provider (types, identity, etc.). Application parameter style is consistently `:name`.
 
-```
-with SessionFactory.connect(<connection string>) as session:
-    id = session.execute_lastrowid("insert into test(name) values (:name);", {"name": "bob"})
-    session.execute("update test set name = :name where id = :id", {"id": id, "name": "bob1"})
-```
+For PostgreSQL / Cockroach / Oracle identity inserts, include `RETURNING id` (Oracle is rewritten to `RETURNING id INTO :out_id` internally). For SQL Server, use `OUTPUT inserted.id`.
 
-The session closes and commits automatically when it goes out of scope.  
-For more control, manually call commit and rollback.
+### Provider DDL / insert differences
 
-The queries are db specific, but the mechanisms are the same for all.  
-Major differences are the different field types, the parameter specification and in the use of identity columns across the different db's.  
-Remember to add `returning <field>` to the insert statement for pgsql or you won't get the identity back.  
-
-### Differences 
 #### sqlite
-```
+
+```sql
 CREATE TABLE test(
-    id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, 
+    id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
     name TEXT
 );
+INSERT INTO test(name) VALUES (:name);
 ```
-`INSERT INTO test(name) VALUES (:name)`
-#### mysql 
-```
+
+#### mysql
+
+```sql
 CREATE TABLE test(
-    id INT NOT NULL PRIMARY KEY AUTO_INCREMENT, 
+    id INT NOT NULL PRIMARY KEY AUTO_INCREMENT,
     name VARCHAR(50) NULL
 );
+INSERT INTO test(name) VALUES (:name);
 ```
-`INSERT INTO test(name) VALUES (%(name)s);`
-#### pgsql
-```
+
+#### pgsql / cockroach
+
+```sql
 CREATE TABLE test(
-    id INT NOT NULL PRIMARY KEY GENERATED ALWAYS AS IDENTITY, 
+    id INT NOT NULL PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
     name VARCHAR(50) NULL
- );
- ```
-`INSERT INTO test(name) VALUES (%(name)s) RETURNING id;`
+);
+INSERT INTO test(name) VALUES (:name) RETURNING id;
+```
 
 #### oracle
-```
+
+```sql
 CREATE TABLE test(
-    id NUMBER GENERATED ALWAYS AS IDENTITY PRIMARY KEY, 
+    id NUMBER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     name VARCHAR(50) NULL
- );
- ```
-`INSERT INTO test(name) VALUES (:name) RETURNING id;`
+);
+INSERT INTO test(name) VALUES (:name) RETURNING id;
+```
+
+Oracle Free Docker images typically expose services `FREE` / `FREEPDB1` (not `ORCL`).
 
 #### mssql
-```
-CREATE TABLE test(
-    id INT IDENTITY(1,1) NOT NULL PRIMARY KEY, 
-    name VARCHAR(50) NULL
- );
- ```
-`INSERT INTO test(name) output inserted.id VALUES (%(name)s);`
 
-Integrated security is supported, either by passing in a windows username / password, or by setting `trusted_connection=yes` - username / password are then optional, it will then ignore them if provided, and will use the current logged in user.  
+```sql
+CREATE TABLE test(
+    id INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+    name VARCHAR(50) NULL
+);
+INSERT INTO test(name) OUTPUT inserted.id VALUES (:name);
+```
+
+## Tests
+
+```bash
+python -m unittest tests.connection_tests tests.db_tests -v
+```
+
+- `tests/connection_tests.py` — unit tests (parsing, `normalize_query`, registration, etc.; drivers mocked where needed)
+- `tests/db_tests.py` — integration CRUD against live databases
+
+Optional integration flags on `DbTests`:
+
+- `ENABLE_MSSQL_INTEGRATED` — Windows/AD SQL Server test (default `False`)
+- `ENABLE_COCKROACH` — CockroachDB CRUD (default `False`)
+
+Edit the class connection-string constants in `db_tests.py` to match your local containers/servers.
 
 ## Building
-`python -m build `
+
+```bash
+python -m build
+```
 
 ## Deploying
-`python -m twine upload --repository pypi dist/*`
+
+```bash
+python -m twine upload --repository pypi dist/*
+```

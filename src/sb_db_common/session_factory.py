@@ -2,7 +2,7 @@ import inspect
 import re
 import sys
 
-from .connection_base import ConnectionBase
+from sb_db_common.connections.connection_base import ConnectionBase
 from .exceptions import DataException
 # from .mssql_connection import MsSqlConnection
 # from .mysql_connection import MySqlConnection
@@ -17,8 +17,8 @@ class SessionFactory(object):
     connections: dict[str, ConnectionBase] = {}
 
     @staticmethod
-    def get_connection(connection_string: str) -> ConnectionBase:
-        match = re.search(r"(\w+):\/\/(.+)", connection_string)
+    def get_connection(connection_string: str) -> ConnectionBase | None:
+        match = re.search(r"(\w+)://(.+)", connection_string)
         if match:
             db_type = match.group(1)
 
@@ -26,6 +26,8 @@ class SessionFactory(object):
                 return SessionFactory.connections[db_type](connection_string)
             else:
                 raise DataException("invalid connection string")
+
+        raise DataException("invalid connection string")
 
     @staticmethod
     def connect(connection_string: str) -> Session:
